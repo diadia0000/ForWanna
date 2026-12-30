@@ -465,7 +465,7 @@ export class MonsterSpawner {
           if (nowMs - m.lastAttackMs > atkCD) {
             m.lastAttackMs = nowMs
             m.attackAnim()
-            this._onHitPlayer?.(nearest.id, stats.damage * diff.dmg)
+            this._onHitPlayer?.(nearest.id, m.damage)
           }
         } else {
           // 面向玩家但不追擊（野怪只轉身）
@@ -506,7 +506,7 @@ export class MonsterSpawner {
           if (nowMs - m.lastAttackMs > atkCD) {
             m.lastAttackMs = nowMs
             m.attackAnim()
-            this._onHitBuilding?.(bestBuilding.id, Math.round(stats.damage * diff.dmg))
+            this._onHitBuilding?.(bestBuilding.id, Math.round(m.damage))
           }
         } else {
           m.aiState = 'chase'
@@ -524,7 +524,7 @@ export class MonsterSpawner {
             if (nowMs - m.lastAttackMs > atkCD) {
               m.lastAttackMs = nowMs
               m.attackAnim()
-              this._onHitPlayer?.(nearest.id, stats.damage * diff.dmg)
+              this._onHitPlayer?.(nearest.id, m.damage)
             }
           } else {
             m.aiState = 'chase'; m.targetId = nearest.id
