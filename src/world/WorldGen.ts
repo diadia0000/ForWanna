@@ -127,12 +127,14 @@ export class WorldGen {
     // ?賹? Chunk ?止播?
     for (let cx = 0; cx < N; cx++) {
       for (let cy = 0; cy < N; cy++) {
+        // 只看碰得到這個 chunk 的島：chunk 半寬 7.5 + 島最大半徑 9.1（ISLAND_SAND_R + 0.9）< 17
+        const near = islands.filter(i => i.unlocked
+          && Math.abs(i.tx - cx * CHUNK_SIZE - 7.5) < 17 && Math.abs(i.ty - cy * CHUNK_SIZE - 7.5) < 17)
         const tiles: TileType[][] = Array.from({ length: CHUNK_SIZE }, (_, ly) =>
           Array.from({ length: CHUNK_SIZE }, (_, lx) => {
             const tx = cx * CHUNK_SIZE + lx
             const ty = cy * CHUNK_SIZE + ly
-            for (const isl of islands) {
-              if (!isl.unlocked) continue
+            for (const isl of near) {
               const dist  = Math.hypot(tx - isl.tx, ty - isl.ty)
               const noise = valueNoise(tx * 0.28, ty * 0.28, seed ^ (isl.ix * 997 + isl.iy * 991)) - 0.5
               const tile  = islandTileType(dist, noise, isl.biome)

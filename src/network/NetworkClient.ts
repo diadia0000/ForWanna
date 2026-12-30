@@ -38,7 +38,7 @@ class NetworkClientClass {
       })
 
       conn.on('data', (raw) => {
-        const msg = raw as NetMessage
+        const msg = (typeof raw === 'string' ? JSON.parse(raw) : raw) as NetMessage
         this.handleMessage(msg)
         if (msg.type === 'state_full' || msg.type === 'join_ack') {
           clearTimeout(timeout)

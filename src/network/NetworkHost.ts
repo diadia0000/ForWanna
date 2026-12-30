@@ -22,6 +22,9 @@ function assignPlayerSprites(): void {
   })
 }
 
+// 完整世界有 4 萬多格，PeerJS 內建打包每人要 60～100ms；先轉成 JSON 字串再送（Client 端會解回來）
+const encode = (msg: NetMessage) => msg.type === 'state_full' ? JSON.stringify(msg) : msg
+
 class NetworkHostClass {
   private connections: Map<PlayerId, DataConnection> = new Map()
   private stableIds: Map<PlayerId, string> = new Map()   // peerId → stableId
@@ -147,7 +150,8 @@ class NetworkHostClass {
   }
 
   broadcast(msg: NetMessage): void {
-    this.connections.forEach(conn => conn.send(msg))
+    const data = encode(msg)
+    this.connections.forEach(conn => conn.send(data))
   }
 
   /** 廣播給特定玩家以外的所有人 */
@@ -159,7 +163,7 @@ class NetworkHostClass {
 
   /** 發送給特定玩家 */
   sendTo(playerId: PlayerId, msg: NetMessage): void {
-    this.connections.get(playerId)?.send(msg)
+    this.connections.get(playerId)?.send(encode(msg))
   }
 
   getConnectedCount(): number {

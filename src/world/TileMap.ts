@@ -26,7 +26,8 @@ function seededRandom(seed: number) {
 // ── TileMap ───────────────────────────────────────────────────
 export class TileMap {
   private container:       PIXI.Container
-  private chunkGraphics:   Map<string, PIXI.Graphics> = new Map()
+  // key = chunk 內容；內容沒變就沿用畫好的
+  private drawn = new Map<string, { view: PIXI.Container; water: { x: number; y: number }[] }>()
   private _waterPositions: { x: number; y: number }[] = []
 
   constructor() {
@@ -39,18 +40,29 @@ export class TileMap {
   getWaterPositions(): { x: number; y: number }[] { return this._waterPositions }
 
   render(worldData: WorldData): void {
-    this.container.removeChildren().forEach(c => c.destroy({ children: true }))
-    this.chunkGraphics.clear()
+    const old = this.drawn
+    this.drawn = new Map()
     this._waterPositions = []
     const size = CHUNK_SIZE * TILE_SIZE
     worldData.chunks.forEach(chunk => {
+      const key = JSON.stringify(chunk)
+      const kept = old.get(key)
+      if (kept) {
+        old.delete(key)
+        this.drawn.set(key, kept)
+        this._waterPositions.push(...kept.water)
+        return
+      }
+      const from = this._waterPositions.length
       this.renderChunk(chunk)
       // 整個 chunk 一起裁切：全圖 4 萬多格，只渲染畫面內的幾個 chunk
       const c = this.container.children[this.container.children.length - 1]
       c.cullable = true
       c.cullableChildren = false
       c.cullArea = new PIXI.Rectangle(chunk.cx * size, chunk.cy * size, size, size).pad(TILE_SIZE)
+      this.drawn.set(key, { view: c, water: this._waterPositions.slice(from) })
     })
+    old.forEach(d => d.view.destroy({ children: true }))
   }
 
   private renderChunk(chunk: Chunk): void {
@@ -79,7 +91,6 @@ export class TileMap {
       }
     }
     this.container.addChild(g)
-    this.chunkGraphics.set(`${chunk.cx}_${chunk.cy}`, g)
   }
 
   private _renderChunkJsonSprites(chunk: Chunk): void {
@@ -111,7 +122,6 @@ export class TileMap {
       }
     }
     this.container.addChild(container)
-    this.chunkGraphics.set(`${chunk.cx}_${chunk.cy}`, null as unknown as PIXI.Graphics)
   }
 
   /** Sprite 版 chunk 渲染（使用 Anokolisa 16×16 tiles，×3 = 48×48） */
@@ -195,8 +205,6 @@ export class TileMap {
     container.addChild(decoG)
 
     this.container.addChild(container)
-    // 存一個 null 標記讓舊 chunkGraphics key 不爆
-    this.chunkGraphics.set(`${chunk.cx}_${chunk.cy}`, null as unknown as PIXI.Graphics)
   }
 
   /**
