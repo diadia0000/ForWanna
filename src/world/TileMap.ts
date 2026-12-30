@@ -27,15 +27,10 @@ function seededRandom(seed: number) {
 export class TileMap {
   private container:       PIXI.Container
   private chunkGraphics:   Map<string, PIXI.Graphics> = new Map()
-  private waterWaveG:      PIXI.Graphics = new PIXI.Graphics()
-  private _animTicker:     ((t: PIXI.Ticker) => void) | null = null
   private _waterPositions: { x: number; y: number }[] = []
 
   constructor() {
     this.container = new PIXI.Container()
-    // 水面動畫 — 全程掛在 Ticker 上
-    this._animTicker = () => this._drawWaterAnim(performance.now() / 1000)
-    PIXI.Ticker.shared.add(this._animTicker)
   }
 
   get displayObject(): PIXI.Container { return this.container }
@@ -44,20 +39,18 @@ export class TileMap {
   getWaterPositions(): { x: number; y: number }[] { return this._waterPositions }
 
   render(worldData: WorldData): void {
-    this.container.removeChildren()
+    this.container.removeChildren().forEach(c => c.destroy({ children: true }))
     this.chunkGraphics.clear()
     this._waterPositions = []
-    worldData.chunks.forEach(chunk => this.renderChunk(chunk))
-    // 水波動畫層疊在 chunk 上方
-    this.container.addChild(this.waterWaveG)
-  }
-
-  /** 銷毀時清理 Ticker，避免持續佔用 */
-  destroy(): void {
-    if (this._animTicker) {
-      PIXI.Ticker.shared.remove(this._animTicker)
-      this._animTicker = null
-    }
+    const size = CHUNK_SIZE * TILE_SIZE
+    worldData.chunks.forEach(chunk => {
+      this.renderChunk(chunk)
+      // 整個 chunk 一起裁切：全圖 4 萬多格，只渲染畫面內的幾個 chunk
+      const c = this.container.children[this.container.children.length - 1]
+      c.cullable = true
+      c.cullableChildren = false
+      c.cullArea = new PIXI.Rectangle(chunk.cx * size, chunk.cy * size, size, size).pad(TILE_SIZE)
+    })
   }
 
   private renderChunk(chunk: Chunk): void {
@@ -136,7 +129,7 @@ export class TileMap {
         const py = (chunk.cy * CHUNK_SIZE + ty) * TILE_SIZE
 
         // ── rng call 1：草地 variant / 其他一致消耗 ──────────────
-        // 水面：PIXI.Graphics 三層底（亮面 / 主色 / 暗深），wave 動畫才看得見
+        // 水面：PIXI.Graphics 三層底（亮面 / 主色 / 暗深）
         if (tileType === 'water') {
           const TS = TILE_SIZE
           decoG.rect(px, py, TS, TS).fill(0x1A7ABE)                                               // 主藍
@@ -224,7 +217,7 @@ export class TileMap {
 
     switch (type) {
 
-      // ── 水面（無格線；動畫波紋由 waterWaveG 每幀重繪） ────────
+      // ── 水面（無格線） ───────────────────────────────────────
       case 'water': {
         g.rect(px, py, S, S).fill(WATER.base)
         // 極輕微的中央淡色（水面透光，不畫格線邊框）
@@ -315,55 +308,6 @@ export class TileMap {
         const spY = 2 + Math.floor(rng() * (S-4))
         g.rect(px+spX, py+spY, 2, 2).fill({ color: SNOW.lt, alpha: 0.92 })
         break
-      }
-    }
-  }
-
-  // ── 水面動畫（每格獨立相位，波峰附近才畫，避免全面條紋） ──────
-  private _drawWaterAnim(t: number): void {
-    const wg  = this.waterWaveG
-    const S   = TILE_SIZE
-    const lim = Math.min(this._waterPositions.length, 800)
-    wg.clear()
-
-    for (let i = 0; i < lim; i++) {
-      const { x, y } = this._waterPositions[i]
-      const px = x - S / 2
-      const py = y - S / 2
-
-      // 每格獨立 tilePhase（依格座標雜湊，相鄰格相位不同）
-      const tx = Math.round(px / S)
-      const ty = Math.round(py / S)
-      const tilePhase = ((tx * 17 + ty * 13) & 0xFFFF) / 0xFFFF * Math.PI * 2
-
-      // 動畫相位：全局時間 + 格子偏移
-      const anim = t * 0.65 + tilePhase
-      const s1   = Math.sin(anim)
-      const s2   = Math.sin(anim + Math.PI * 0.65)
-
-      // ── 主波紋：只在波峰附近（s1 > 0.35，約 38% 的格子可見） ──
-      if (s1 > 0.35) {
-        const alpha  = (s1 - 0.35) / 0.65 * 0.72
-        // 波紋寬度與 X 位置依格子各有不同
-        const dashW  = Math.round(S * (0.38 + Math.abs(Math.sin(tilePhase * 1.7)) * 0.22))
-        const dashX  = Math.round((S - dashW) * (0.20 + Math.sin(tilePhase * 0.9 + 0.5) * 0.25 + 0.25))
-        const dashY  = Math.round(S * (0.30 + Math.sin(tilePhase * 2.1) * 0.13))
-        wg.rect(px + dashX, py + dashY, dashW, 2)
-          .fill({ color: 0x8CCEF4, alpha })
-        if (s1 > 0.65) {
-          wg.rect(px + dashX + 2, py + dashY - 1, dashW - 4, 1)
-            .fill({ color: 0xCCEEFF, alpha: (s1 - 0.65) / 0.35 * 0.50 })
-        }
-      }
-
-      // ── 副波紋：不同相位，更短小 ─────────────────────────────
-      if (s2 > 0.55) {
-        const alpha2 = (s2 - 0.55) / 0.45 * 0.45
-        const dash2W = Math.round(S * (0.22 + Math.abs(Math.sin(tilePhase * 2.3)) * 0.18))
-        const dash2X = Math.round((S - dash2W) * (0.30 + Math.sin(tilePhase * 1.3 + 1.0) * 0.25 + 0.25))
-        const dash2Y = Math.round(S * (0.60 + Math.sin(tilePhase * 1.8 + 0.8) * 0.12))
-        wg.rect(px + dash2X, py + dash2Y, dash2W, 1)
-          .fill({ color: 0x70BCEE, alpha: alpha2 })
       }
     }
   }

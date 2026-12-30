@@ -1,5 +1,6 @@
 // Agent 1 負責 — src/core/GameLoop.ts
 import * as PIXI from 'pixi.js'
+import { setInterval as workerInterval } from 'worker-timers'
 import { EventBus } from './EventBus'
 import { GameStateManager_ } from './GameState'
 
@@ -18,6 +19,8 @@ class GameLoopClass {
       const tick = GameStateManager_.get().tick
       this.callbacks.forEach(cb => cb(ticker.deltaTime, tick))
     })
+    // 分頁在背景時瀏覽器會停掉 rAF → Host 一切走，所有人的世界都會凍結；改由 worker 計時器推進
+    workerInterval(() => { if (document.hidden) app.ticker.update() }, 1000 / this.TICK_RATE)
   }
 
   stop(): void {

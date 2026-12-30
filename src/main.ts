@@ -91,7 +91,7 @@ async function bootstrap() {
   // 建立 PixiJS 圖層（全部放進 camera 容器，移動 camera 就能跟隨玩家）
   const { Container } = await import('pixi.js')
   const CAMERA_ZOOM   = 1.5   // 縮放倍率：1.0 = 原尺寸，>1 放大（格子更大、視野更近）
-  const camera        = app.stage.addChild(new Container())
+  const camera        = app.stage.addChild(new Container({ isRenderGroup: true }))   // 相機位移交給 GPU，不逐一重算子物件
   camera.scale.set(CAMERA_ZOOM)
   const worldLayer    = camera.addChild(new Container())   // 底層：TileMap
   const islandRingGfx  = camera.addChild(new PIXI.Graphics()) // 鎖定島嶼圓圈（tile 上、物件下）
@@ -1283,8 +1283,8 @@ async function bootstrap() {
     for (const b of (world.buildings ?? [])) {
       const bDef = BUILDING_DEFS[b.defId]
       if (!bDef) continue
-      // 木橋與寶箱不阻擋
-      if (b.defId === 'wooden_bridge' || b.defId === 'chest') continue
+      // 木橋、寶箱、陷阱不阻擋（陷阱本來就是給人踩的）
+      if (b.defId === 'wooden_bridge' || b.defId === 'chest' || isTrapBuilding(b.defId)) continue
       // AABB 與圓的碰撞檢測
       const halfW = bDef.size.x * TILE_SIZE / 2
       const halfH = bDef.size.y * TILE_SIZE / 2
@@ -1387,12 +1387,8 @@ async function bootstrap() {
     // 若在遺跡內死亡，先離開遺跡，否則重生點是世界座標、人卻仍被當成在遺跡內，
     // 移動碰撞會用 dungeonScene.isFloor() 判定 → 整個卡住無法移動
     if (playerId === myPlayerId && inDungeon) _exitDungeon()
-    const worldD = GameStateManager_.getWorld()
     // 重生點可能被建築等碰撞體蓋住 → 找最近的安全點，避免重生後卡死
-    const { x: spawnX, y: spawnY } = findSafeSpawn(
-      (worldD as any).spawnX ?? WORLD_CONFIG.CENTER_X,
-      (worldD as any).spawnY ?? WORLD_CONFIG.CENTER_Y,
-    )
+    const { x: spawnX, y: spawnY } = findSafeSpawn()
     const pdR = GameStateManager_.getPlayer(playerId)
     let xpLost = 0
     if (pdR) {
@@ -1523,21 +1519,45 @@ async function bootstrap() {
     return false
   }
 
-  // 重生/讀檔/加入時的安全落點：若指定點被建築等碰撞體佔據，
-  // 以 TILE_SIZE 為步長向外環狀搜尋最近的可站立位置
-  function findSafeSpawn(x: number, y: number): { x: number; y: number } {
-    if (!isMovementBlockedAt(x, y)) return { x, y }
-    for (let ring = 1; ring <= 8; ring++) {
+  // 往 (dx, dy) 方向能不能走。已被長出的樹、建築壓住時允許走出去（水面除外），避免卡死
+  function canStep(p: { x: number; y: number }, dx: number, dy: number): boolean {
+    const nx = p.x + dx * 10, ny = p.y + dy * 10
+    return !isMovementBlockedAt(nx, ny) || (isMovementBlockedAt(p.x, p.y) && !isBlockedByWaterAt(nx, ny))
+  }
+
+  // 從這點能不能走到 4 格外（flood fill，半格一步）；false = 被建築圍死
+  function canEscape(x: number, y: number): boolean {
+    const queue = [[0, 0]], seen = new Set(['0,0'])
+    for (const [a, b] of queue) {
+      if (Math.max(Math.abs(a), Math.abs(b)) >= 8) return true
+      for (const [i, j] of [[a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1]]) {
+        if (seen.has(`${i},${j}`) || isMovementBlockedAt(x + i * TILE_SIZE / 2, y + j * TILE_SIZE / 2)) continue
+        seen.add(`${i},${j}`)
+        queue.push([i, j])
+      }
+    }
+    return false
+  }
+
+  // 重生/讀檔/加入時的安全落點（預設世界重生點）：由內往外一圈圈找，
+  // 優先選「站得住又走得出去」的點，找不到才退而求其次選站得住的點
+  function findSafeSpawn(
+    x: number = (GameStateManager_.getWorld() as any).spawnX ?? WORLD_CONFIG.CENTER_X,
+    y: number = (GameStateManager_.getWorld() as any).spawnY ?? WORLD_CONFIG.CENTER_Y,
+  ): { x: number; y: number } {
+    let fallback: { x: number; y: number } | null = null
+    for (let ring = 0; ring <= 8; ring++) {
       for (let oy = -ring; oy <= ring; oy++) {
         for (let ox = -ring; ox <= ring; ox++) {
           if (Math.max(Math.abs(ox), Math.abs(oy)) !== ring) continue   // 只掃外圈
-          const nx = x + ox * TILE_SIZE
-          const ny = y + oy * TILE_SIZE
-          if (!isMovementBlockedAt(nx, ny)) return { x: nx, y: ny }
+          const p = { x: x + ox * TILE_SIZE, y: y + oy * TILE_SIZE }
+          if (isMovementBlockedAt(p.x, p.y)) continue
+          if (canEscape(p.x, p.y)) return p
+          fallback ??= p
         }
       }
     }
-    return { x, y }   // 8 圈內找不到（幾乎不可能）→ 維持原點
+    return fallback ?? { x, y }
   }
 
   function getInteractionOrigin(me: Player): { x: number; y: number } {
@@ -2420,9 +2440,7 @@ async function bootstrap() {
             if (meBack) { meBack.sprite.x = dropX; meBack.sprite.y = dropY }
             // 再 500ms 後死亡傳回重生點
             setTimeout(() => {
-              const world2 = GameStateManager_.getWorld()
-              const spawnX = (world2 as any).spawnX ?? WORLD_CONFIG.CENTER_X
-              const spawnY = (world2 as any).spawnY ?? WORLD_CONFIG.CENTER_Y
+              const { x: spawnX, y: spawnY } = findSafeSpawn()
               const pdDead = GameStateManager_.getPlayer(myPlayerId)
               const meDead = players.get(myPlayerId)
               if (pdDead) {
@@ -3214,6 +3232,8 @@ async function bootstrap() {
   const lastSentMove = { dx: 0, dy: 0 }
   GameLoop.addCallback((_delta, tick) => {
     if (!myPlayerId) return
+    // 移動量乘上實際經過時間，Host/Client 幀率不同也走一樣遠（上限 3 → 每步 9px，小於碰撞預判的 10px）
+    const moveScale = Math.min(_delta, 3)
     if (!clientPlayerHydrationChecked) {
       clientPlayerHydrationChecked = true
       if (RoomManager.role === 'client' && !players.get(myPlayerId)) {
@@ -3255,17 +3275,14 @@ async function bootstrap() {
               || !dungeonScene.isFloor(mover.x, ny + halfR)) sdy = 0
           }
         } else {
-          if (sdx !== 0 && isMovementBlockedAt(mover.x + sdx * 10, mover.y)) sdx = 0
-          // 水面碰撞
-          if (sdy !== 0 && isMovementBlockedAt(mover.x, mover.y + sdy * 10)) sdy = 0
-          // 資源節點碰撞（分軸檢查，允許沿邊滑動）
-          // 若玩家本身已在節點範圍內（出生點重疊），跳過限制讓其自由逃脫
-          // 建築碰撞（不能穿過建築）
+          // 分軸檢查，允許沿邊滑動
+          if (sdx !== 0 && !canStep(mover, sdx, 0)) sdx = 0
+          if (sdy !== 0 && !canStep(mover, 0, sdy)) sdy = 0
         }
       }
       if (sdx !== 0 || sdy !== 0) {
         const move = normalizeMove(sdx, sdy)
-        const input: PlayerInput = { type: 'move', dx: move.dx, dy: move.dy }
+        const input: PlayerInput = { type: 'move', dx: move.dx * moveScale, dy: move.dy * moveScale }
         if (RoomManager.role === 'host') {
           const hostPlayer = players.get(myPlayerId)
           if (hostPlayer) {
@@ -3346,11 +3363,11 @@ async function bootstrap() {
         const player = players.get(pid)
         if (!player) return
         let sdx = mv.dx, sdy = mv.dy
-        if (sdx !== 0 && isMovementBlockedAt(player.x + sdx * 10, player.y)) sdx = 0
-        if (sdy !== 0 && isMovementBlockedAt(player.x, player.y + sdy * 10)) sdy = 0
+        if (sdx !== 0 && !canStep(player, sdx, 0)) sdx = 0
+        if (sdy !== 0 && !canStep(player, 0, sdy)) sdy = 0
         if (sdx === 0 && sdy === 0) return
         const move = normalizeMove(sdx, sdy)
-        player.applyInput({ type: 'move', dx: move.dx, dy: move.dy })
+        player.applyInput({ type: 'move', dx: move.dx * moveScale, dy: move.dy * moveScale })
         dirtyMovedPlayers.add(pid)
       })
       // 每 4 tick 把所有玩家移動合併成一則 state_delta（降低網路壓力）
@@ -4070,13 +4087,11 @@ async function bootstrap() {
 
       // 舊存檔座標可能在水上、被寶箱或建築卡住（bug 遺留）→ 強制移回中心島安全點
       {
-        const safeX = (world as any).spawnX ?? WORLD_CONFIG.CENTER_X
-        const safeY = (world as any).spawnY ?? WORLD_CONFIG.CENTER_Y
         // 出界（座標落在新世界沒有的區塊 → getTileAt 回 null）也要移回中心，
         // 否則畫面四周沒有任何地塊會是一片空白
         const offMap = tileMap.getTileAt(myData.x, myData.y, world) == null
         if (offMap || isMovementBlockedAt(myData.x, myData.y)) {
-          const safe = findSafeSpawn(safeX, safeY)
+          const safe = findSafeSpawn()
           myData.x = safe.x
           myData.y = safe.y
           GameStateManager_.setPlayer(myPlayerId, myData)

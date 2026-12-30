@@ -4,6 +4,7 @@ import * as PIXI from 'pixi.js'
 let instance: PIXI.Application | null = null
 
 export async function createApp(): Promise<PIXI.Application> {
+  PIXI.extensions.add(PIXI.CullerPlugin)   // 內建裁切：cullable 物件在畫面外就不渲染
   const app = new PIXI.Application()
   await app.init({
     resizeTo: window,          // 自動跟瀏覽器視窗大小

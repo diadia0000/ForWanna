@@ -39,7 +39,6 @@ class NetworkClientClass {
 
       conn.on('data', (raw) => {
         const msg = raw as NetMessage
-        console.log('[Client] 收到訊息：', msg.type)
         this.handleMessage(msg)
         if (msg.type === 'state_full' || msg.type === 'join_ack') {
           clearTimeout(timeout)
